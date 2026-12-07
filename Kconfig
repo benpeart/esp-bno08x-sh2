@@ -1,0 +1,14 @@
+menu "BNO08x SH-2 driver"
+
+    config BNO08X_SH2_OP_TIMEOUT_MS
+        int "Timeout for SH-2 requests (ms)"
+        range 100 60000
+        default 2000
+        help
+            How long a request to the sensor hub (for example reading product
+            IDs, FRS records or calibration settings) waits for its response
+            before failing with a timeout. CEVA's library has no limit for most
+            requests, so without this a disconnected hub would block the
+            calling task forever.
+
+endmenu

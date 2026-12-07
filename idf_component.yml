@@ -1,0 +1,22 @@
+version: "0.1.0"
+description: "SPI driver for BNO080/BNO085/BNO086 IMUs, built on CEVA's official SH-2 library"
+url: "https://github.com/OWNER/esp-bno08x-sh2"
+repository: "https://github.com/OWNER/esp-bno08x-sh2.git"
+license: "Apache-2.0"
+tags:
+  - bno085
+  - bno080
+  - bno086
+  - imu
+  - sh2
+  - ceva
+  - sensor-fusion
+dependencies:
+  idf: ">=5.3"
+files:
+  exclude:
+    - ".github/**/*"
+    - "examples/**/build/**/*"
+    - "examples/**/sdkconfig"
+    - "examples/**/sdkconfig.old"
+    - "examples/**/managed_components/**/*"

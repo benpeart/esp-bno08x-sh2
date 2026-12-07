@@ -1,0 +1,22 @@
+name: Build examples
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        idf_ver: ["v5.3", "v5.5"]
+        target: ["esp32", "esp32s3", "esp32c3"]
+        example: ["basic_spi", "wake_on_motion"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: ${{ matrix.idf_ver }}
+          target: ${{ matrix.target }}
+          path: examples/${{ matrix.example }}

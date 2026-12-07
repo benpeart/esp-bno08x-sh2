@@ -1,0 +1,40 @@
+menu "BNO08x example pins"
+
+    config EXAMPLE_PIN_SCLK
+        int "SCLK GPIO"
+        default 18 if IDF_TARGET_ESP32
+        default 12
+
+    config EXAMPLE_PIN_MOSI
+        int "MOSI GPIO (BNO08x DI)"
+        default 23 if IDF_TARGET_ESP32
+        default 11
+
+    config EXAMPLE_PIN_MISO
+        int "MISO GPIO (BNO08x SDA)"
+        default 19 if IDF_TARGET_ESP32
+        default 13
+
+    config EXAMPLE_PIN_CS
+        int "CS GPIO (BNO08x H_CSN)"
+        default 5 if IDF_TARGET_ESP32
+        default 10
+
+    config EXAMPLE_PIN_HINTN
+        int "Interrupt GPIO (BNO08x H_INTN)"
+        default 4
+        help
+            For the wake-on-motion example this must be an RTC-capable GPIO
+            (ESP32, ESP32-S2, ESP32-S3) or a deep-sleep wakeup GPIO (others).
+
+    config EXAMPLE_PIN_RST
+        int "Reset GPIO (BNO08x NRST), -1 if not connected"
+        default 16 if IDF_TARGET_ESP32
+        default 5
+
+    config EXAMPLE_PIN_WAKE
+        int "Wake GPIO (BNO08x PS0/WAKE), -1 if not connected"
+        default 17 if IDF_TARGET_ESP32
+        default 6
+
+endmenu
