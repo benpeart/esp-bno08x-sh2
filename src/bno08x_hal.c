@@ -38,6 +38,9 @@
 static const char *TAG = "bno08x";
 
 #define SHTP_HEADER_LEN 4
+/* SHTP executable channel and its "reset" command (SH-2 Reference Manual). */
+#define SHTP_CHAN_EXECUTABLE 1
+#define EXECUTABLE_CMD_RESET 1
 #define RESET_PULSE_MS 10
 #define SOFT_RESET_SETTLE_MS 10
 
@@ -184,7 +187,7 @@ static int hal_write(sh2_Hal_t *self, uint8_t *pBuffer, unsigned len);
 static int soft_reset(void)
 {
     /* SHTP header (length 5, channel 1 = executable, seq 0) + "reset" (1). */
-    uint8_t cmd[] = {0x05, 0x00, 0x01, 0x00, 0x01};
+    uint8_t cmd[] = {0x05, 0x00, SHTP_CHAN_EXECUTABLE, 0x00, EXECUTABLE_CMD_RESET};
     int rc = hal_write(&s_hal.hal, cmd, sizeof(cmd));
     s_hal.rx_pending = 0; /* anything received belongs to the old session */
     return (rc == (int)sizeof(cmd)) ? SH2_OK : SH2_ERR_IO;
@@ -329,6 +332,12 @@ static int hal_write(sh2_Hal_t *self, uint8_t *pBuffer, unsigned len)
     memset(s_hal.tx_buf, 0, len);
     if (n < 0) {
         return n;
+    }
+    if (len == SHTP_HEADER_LEN + 1 && pBuffer[2] == SHTP_CHAN_EXECUTABLE && pBuffer[4] == EXECUTABLE_CMD_RESET) {
+        /* A reset command (sh2_devReset(), or soft_reset()): the hub reboots
+         * and samples PS0 again, so leave WAKE alone until it next raises
+         * H_INTN. Writes until then wait for that instead. */
+        s_hal.awaiting_first_hint = true;
     }
     if (n > 0) {
         s_hal.rx_pending = (uint16_t)n;

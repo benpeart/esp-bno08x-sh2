@@ -1,0 +1,9 @@
+/*
+ * Host-test stand-in for esp_timer.h: the simulated clock (fake_idf.c).
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#pragma once
+
+#include <stdint.h>
+
+int64_t esp_timer_get_time(void);

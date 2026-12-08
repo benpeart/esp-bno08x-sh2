@@ -1,5 +1,7 @@
 # esp-bno08x-sh2
 
+[![CI](https://github.com/benpeart/esp-bno08x-sh2/actions/workflows/build.yml/badge.svg)](https://github.com/benpeart/esp-bno08x-sh2/actions/workflows/build.yml)
+
 An ESP-IDF component for the BNO080, BNO085 and BNO086 IMUs over SPI. It is
 built on **CEVA's official SH-2 library** (v1.4.0, vendored in [`sh2/`](sh2/)),
 so every sensor, command and FRS record the hub supports is available. The
@@ -176,6 +178,38 @@ example, does not list the pickup detector. Check with `sh2_getMetadata()`.
 `bno08x_get_stats()` returns counts of SPI transfers, SPI errors, writes that
 timed out waiting for the hub, transfers whose header read `0xFFFF` (usually
 no hub, or a wiring fault), and hub resets (including the one at start-up).
+
+## Tests
+
+[`test/host/`](test/host/) runs the component and CEVA's library, unmodified,
+on a PC against a simulated BNO08x. The simulator follows the datasheet's SPI
+rules (H_INTN before CS, PS0/WAKE handling around reset, full-duplex
+transfers) and answers the SH-2 requests the component uses. Fake ESP-IDF
+GPIO, SPI and FreeRTOS run on a simulated clock, so timeouts are checked
+exactly and the whole suite takes well under a second. The tests cover
+start-up and its failures, sensor configuration, report decoding, hub resets
+and the settings restored after them, the service task, sleep and wake on
+motion, and parking the pins for deep sleep. After each test the runner also
+checks that the lock was released, nothing leaked, and the simulated hub saw
+no breach of its SPI rules.
+
+Linux or macOS:
+
+```sh
+cmake -S test/host -B build-host -DBNO08X_SANITIZE=ON   # ASan + UBSan, optional
+cmake --build build-host
+ctest --test-dir build-host --output-on-failure
+```
+
+Windows (Visual Studio 2022 or its Build Tools, from any PowerShell):
+
+```powershell
+.\test\host\run_tests.ps1
+```
+
+GitHub Actions runs them on every push and pull request (gcc with sanitizers
+on Linux, MSVC on Windows), and builds the examples for several targets and
+ESP-IDF versions.
 
 ## Limitations
 

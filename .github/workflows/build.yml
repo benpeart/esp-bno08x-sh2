@@ -1,11 +1,34 @@
-name: Build examples
+name: CI
 
 on:
   push:
   pull_request:
 
 jobs:
+  host-tests:
+    name: Host tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux, gcc, ASan + UBSan
+            os: ubuntu-latest
+            sanitize: "ON"
+          - name: Windows, MSVC
+            os: windows-latest
+            sanitize: "OFF"
+    steps:
+      - uses: actions/checkout@v5
+      - name: Configure
+        run: cmake -S test/host -B build-host -DCMAKE_BUILD_TYPE=Debug -DBNO08X_SANITIZE=${{ matrix.sanitize }}
+      - name: Build
+        run: cmake --build build-host --config Debug
+      - name: Test
+        run: ctest --test-dir build-host -C Debug --output-on-failure
+
   build:
+    name: Example ${{ matrix.example }} (${{ matrix.target }}, IDF ${{ matrix.idf_ver }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -14,7 +37,7 @@ jobs:
         target: ["esp32", "esp32s3", "esp32c3"]
         example: ["basic_spi", "wake_on_motion"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: espressif/esp-idf-ci-action@v1
         with:
           esp_idf_version: ${{ matrix.idf_ver }}

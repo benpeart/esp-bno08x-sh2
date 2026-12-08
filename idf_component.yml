@@ -16,6 +16,8 @@ dependencies:
 files:
   exclude:
     - ".github/**/*"
+    - "test/**/*"
+    - "build-host/**/*"
     - "examples/**/build/**/*"
     - "examples/**/sdkconfig"
     - "examples/**/sdkconfig.old"

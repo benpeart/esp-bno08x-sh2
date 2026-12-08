@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Host tests ([`test/host/`](test/host/)): the component and CEVA's library
+  against a simulated BNO08x, run by GitHub Actions on every push (Linux with
+  sanitizers, and Windows).
+- A reset command sent with `sh2_devReset()` now leaves PS0/WAKE alone until
+  the hub's first H_INTN, as `bno08x_init()` already did. PS0 is also the
+  hub's interface-select strap, and a command sent while the hub was still
+  rebooting used to pull it low; that command now waits for the hub instead.
+
 ## 0.1.0 (2026-12-08)
 
 First release.
