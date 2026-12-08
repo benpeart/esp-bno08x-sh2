@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-08)
 
 First release.
 
@@ -8,6 +8,11 @@ First release.
 - Service task driven by H_INTN, with decoded sensor and event callbacks.
 - Recursive lock for sharing the hub between tasks.
 - Sensor enable/disable helpers that track what has been enabled.
+- Settings made through the component (sensor configurations, calibration
+  sensors, calibration autosave) are sent again automatically after a hub
+  reset.
+- Calibration helpers: `bno08x_set_cal_config()`, `bno08x_set_dcd_autosave()`,
+  `bno08x_save_dcd()`.
 - `bno08x_sleep_until_motion()` and `bno08x_hold_pins_for_deep_sleep()` for
   wake-on-motion with ESP deep sleep.
 - Local patch to the SH-2 library: requests no longer wait forever for a hub

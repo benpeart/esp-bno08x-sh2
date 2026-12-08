@@ -54,7 +54,7 @@ Add it to your project's `main/idf_component.yml`:
 ```yaml
 dependencies:
   esp-bno08x-sh2:
-    git: https://github.com/OWNER/esp-bno08x-sh2.git
+    git: https://github.com/benpeart/esp-bno08x-sh2.git
     version: v0.1.0
 ```
 
@@ -104,13 +104,25 @@ that wakes on every H_INTN edge and reads whatever the hub has queued.
   `sh2_SensorValue_t`.
 - The **event callback** receives SH-2 asynchronous events. `SH2_RESET` means
   the hub has reset (including the reset during `bno08x_init()`) and has
-  forgotten every sensor configuration. Re-enable your sensors.
+  forgotten every setting.
 
 Both callbacks run on the service task with the hub lock held. Keep them
 short, and don't call `sh2_*()` or `bno08x_*()` request functions from them:
 CEVA's library cannot start one request while another is in progress. Set a
-flag or post to a queue and act on it from your own task, as the basic
-example does with `SH2_RESET`.
+flag or post to a queue and act on it from your own task.
+
+### Hub resets
+
+The hub can reset on its own (a brown-out, its watchdog), and it then comes
+back with every sensor off and its calibration settings at their defaults.
+The component sends again everything set through its own functions:
+sensor configurations (`bno08x_enable_sensor()`,
+`bno08x_set_sensor_config()`), which sensors are calibrated
+(`bno08x_set_cal_config()`) and calibration autosave
+(`bno08x_set_dcd_autosave()`). The service task does this right after the
+reset is reported; without the service task, the next `bno08x_service()`
+call does. Settings made by calling `sh2_*()` directly are yours to restore
+when the event callback reports `SH2_RESET`.
 
 If you set `service_task = false`, call `bno08x_service()` yourself.
 `bno08x_wait_for_data()` blocks until the hub has something to send.
@@ -162,8 +174,8 @@ example, does not list the pickup detector. Check with `sh2_getMetadata()`.
 ### Diagnostics
 
 `bno08x_get_stats()` returns counts of SPI transfers, SPI errors, writes that
-timed out waiting for the hub, and transfers whose header read `0xFFFF`
-(usually no hub, or a wiring fault).
+timed out waiting for the hub, transfers whose header read `0xFFFF` (usually
+no hub, or a wiring fault), and hub resets (including the one at start-up).
 
 ## Limitations
 

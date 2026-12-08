@@ -594,5 +594,5 @@ bool bno08x_hal_is_parked(void)
 
 void bno08x_hal_get_stats(bno08x_stats_t *stats)
 {
-    *stats = s_hal.stats;
+    *stats = s_hal.stats; /* hub_resets is filled in by bno08x_get_stats() */
 }

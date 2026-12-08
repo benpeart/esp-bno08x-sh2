@@ -24,13 +24,15 @@
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 
-#include "sh2.h"
-#include "sh2_SensorValue.h"
-#include "sh2_err.h"
-
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* CEVA's headers have no C++ linkage guards of their own; without these,
+ * direct sh2_*() calls from C++ would not link. */
+#include "sh2.h"
+#include "sh2_SensorValue.h"
+#include "sh2_err.h"
 
 /** The BNO08x datasheet limits SCLK to 3 MHz. */
 #define BNO08X_SPI_MAX_CLOCK_HZ (3 * 1000 * 1000)
@@ -131,9 +133,14 @@ typedef struct {
 typedef void (*bno08x_sensor_cb_t)(const sh2_SensorValue_t *value, void *arg);
 
 /**
- * Called for asynchronous hub events. SH2_RESET means the hub has reset
- * (by request or on its own) and every sensor must be re-enabled.
- * Runs with the hub lock held.
+ * Called for asynchronous hub events. SH2_RESET means the hub has reset (at
+ * start-up, by request, or on its own) and forgot every setting. Settings
+ * made through this component (bno08x_enable_sensor(),
+ * bno08x_set_sensor_config(), bno08x_set_cal_config(),
+ * bno08x_set_dcd_autosave()) are sent again automatically by the service
+ * task, or by the next bno08x_service() call; settings made with direct
+ * sh2_*() calls are the application's to restore. Runs with the hub lock
+ * held, so it must not make sh2_*() requests itself.
  */
 typedef void (*bno08x_event_cb_t)(const sh2_AsyncEvent_t *event, void *arg);
 
@@ -186,11 +193,27 @@ esp_err_t bno08x_set_sensor_config(sh2_SensorId_t sensor, const sh2_SensorConfig
 esp_err_t bno08x_disable_sensor(sh2_SensorId_t sensor);
 
 /**
- * Disable every sensor this component has enabled since the last reset
- * (via bno08x_enable_sensor / bno08x_set_sensor_config). Sensors enabled by
+ * Disable every sensor enabled through this component (via
+ * bno08x_enable_sensor / bno08x_set_sensor_config). Sensors enabled by
  * direct sh2_setSensorConfig() calls are not tracked.
  */
 esp_err_t bno08x_disable_all_sensors(void);
+
+/**
+ * Choose which sensors the hub calibrates while running (motion engine
+ * dynamic calibration): an OR of SH2_CAL_ACCEL, SH2_CAL_GYRO, SH2_CAL_MAG and
+ * SH2_CAL_PLANAR, or 0 for none. Restored after a hub reset.
+ */
+esp_err_t bno08x_set_cal_config(uint8_t sensors);
+
+/**
+ * Enable or disable the hub's periodic saving of dynamic calibration data
+ * (DCD) to its flash. Restored after a hub reset.
+ */
+esp_err_t bno08x_set_dcd_autosave(bool enabled);
+
+/** Save the current dynamic calibration data (DCD) to the hub's flash now. */
+esp_err_t bno08x_save_dcd(void);
 
 /** Options for bno08x_sleep_until_motion(). */
 typedef struct {
@@ -259,6 +282,7 @@ typedef struct {
     uint32_t wake_timeouts;      /**< Writes abandoned waiting for H_INTN. */
     uint32_t spi_errors;         /**< SPI driver errors. */
     uint32_t invalid_headers;    /**< Transfers whose header read as 0xFFFF (hub absent?). */
+    uint32_t hub_resets;         /**< Hub resets reported, including the one at start-up. */
 } bno08x_stats_t;
 
 /** Read the HAL's diagnostic counters. */

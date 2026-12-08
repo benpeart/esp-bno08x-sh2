@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Streams the game rotation vector at 100 Hz and prints it as yaw/pitch/roll
- * twice a second. Re-enables the sensor whenever the hub resets.
+ * twice a second. If the hub resets, the driver enables the sensor again.
  */
 #include <math.h>
 #include <stdatomic.h>
@@ -16,7 +16,6 @@ static const char *TAG = "example";
 
 #define REPORT_INTERVAL_US 10000 /* 100 Hz */
 
-static atomic_bool s_hub_reset;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static sh2_RotationVector_t s_latest;
 static atomic_uint s_count;
@@ -29,13 +28,6 @@ static void on_sensor(const sh2_SensorValue_t *value, void *arg)
         s_latest = value->un.gameRotationVector;
         taskEXIT_CRITICAL(&s_mux);
         atomic_fetch_add(&s_count, 1);
-    }
-}
-
-static void on_event(const sh2_AsyncEvent_t *event, void *arg)
-{
-    if (event->eventId == SH2_RESET) {
-        atomic_store(&s_hub_reset, true); /* re-enable sensors from our own task */
     }
 }
 
@@ -60,17 +52,11 @@ void app_main(void)
     config.pin_rst = CONFIG_EXAMPLE_PIN_RST;
     config.pin_wake = CONFIG_EXAMPLE_PIN_WAKE;
 
-    ESP_ERROR_CHECK(bno08x_init(&config, on_sensor, on_event, NULL));
-    atomic_store(&s_hub_reset, false);
+    ESP_ERROR_CHECK(bno08x_init(&config, on_sensor, NULL, NULL));
     ESP_ERROR_CHECK(bno08x_enable_sensor(SH2_GAME_ROTATION_VECTOR, REPORT_INTERVAL_US));
 
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(500));
-
-        if (atomic_exchange(&s_hub_reset, false)) {
-            ESP_LOGW(TAG, "Hub reset; re-enabling the rotation vector");
-            ESP_ERROR_CHECK_WITHOUT_ABORT(bno08x_enable_sensor(SH2_GAME_ROTATION_VECTOR, REPORT_INTERVAL_US));
-        }
 
         sh2_RotationVector_t q;
         taskENTER_CRITICAL(&s_mux);

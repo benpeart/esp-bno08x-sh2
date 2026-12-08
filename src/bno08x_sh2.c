@@ -30,8 +30,19 @@ typedef struct {
     bno08x_event_cb_t event_cb;
     void *cb_arg;
 
-    /* Sensors enabled through this component since the last hub reset. */
-    uint64_t enabled_mask;
+    /*
+     * Settings made through this component. A hub reset (requested, a
+     * brown-out, a watchdog) forgets all of them; they are sent again after
+     * every reset (restore_after_reset_locked()).
+     */
+    uint64_t enabled_mask;                   /* sensors with a non-zero report interval */
+    sh2_SensorConfig_t configs[64];          /* their configurations, by sensor ID */
+    bool cal_config_set;
+    uint8_t cal_config;                      /* SH2_CAL_* bits */
+    bool dcd_autosave_set;
+    bool dcd_autosave;
+    volatile bool restore_pending;           /* the hub has reset since the settings were sent */
+    uint32_t hub_resets;
 
     /* Wake-on-motion bookkeeping (written from the sensor callback). */
     uint16_t stability_flags;   /* last stability detector report, 0 = none yet */
@@ -127,8 +138,14 @@ static void on_async_event(void *cookie, sh2_AsyncEvent_t *event)
 {
     (void)cookie;
     if (event->eventId == SH2_RESET) {
-        /* The hub forgets every sensor configuration when it resets. */
-        s_state.enabled_mask = 0;
+        /* The hub has forgotten every setting. They can't be sent from here
+         * (CEVA's library doesn't nest operations), so the service task or
+         * the next bno08x_service() sends them. */
+        s_state.hub_resets++;
+        s_state.restore_pending = true;
+        if (s_state.task != NULL) {
+            xTaskNotifyGive(s_state.task);
+        }
         ESP_LOGD(TAG, "Hub reset");
     }
     if (s_state.event_cb != NULL) {
@@ -136,8 +153,50 @@ static void on_async_event(void *cookie, sh2_AsyncEvent_t *event)
     }
 }
 
+/* After a hub reset, send every setting made through this component again.
+ * Lock held, outside any SH-2 operation. */
+static void restore_after_reset_locked(void)
+{
+    if (!s_state.restore_pending || bno08x_hal_is_parked()) {
+        return;
+    }
+    /* Cleared first: a reset while restoring sets it again. */
+    s_state.restore_pending = false;
+
+    int failures = 0;
+    int sent = 0;
+    if (s_state.dcd_autosave_set) {
+        failures += sh2_setDcdAutoSave(s_state.dcd_autosave) != SH2_OK;
+        sent++;
+    }
+    if (s_state.cal_config_set) {
+        failures += sh2_setCalConfig(s_state.cal_config) != SH2_OK;
+        sent++;
+    }
+    for (int id = 1; id < 64; id++) {
+        if (s_state.enabled_mask & sensor_bit((sh2_SensorId_t)id)) {
+            failures += sh2_setSensorConfig((sh2_SensorId_t)id, &s_state.configs[id]) != SH2_OK;
+            sent++;
+        }
+    }
+    if (sent == 0) {
+        return;
+    }
+    if (failures != 0) {
+        ESP_LOGW(TAG, "Hub reset: %d of %d settings could not be restored", failures, sent);
+    } else {
+        ESP_LOGI(TAG, "Hub reset: restored %d settings", sent);
+    }
+}
+
 /* ---- servicing ---- */
 
+/*
+ * Lock held. bno08x_hal_data_pending() is checked under the lock on purpose:
+ * an SH-2 request holding the lock reads its own response, which is also the
+ * H_INTN edge that woke the service task. Checked before taking the lock, the
+ * task would then service a transfer that no longer exists.
+ */
 static void service_pending_locked(void)
 {
     for (int i = 0; i < SERVICE_BATCH && bno08x_hal_data_pending(); i++) {
@@ -155,6 +214,7 @@ static void service_task(void *arg)
         }
         bno08x_lock();
         service_pending_locked();
+        restore_after_reset_locked();
         const bool more = bno08x_hal_data_pending();
         bno08x_unlock();
         if (more) {
@@ -190,6 +250,7 @@ esp_err_t bno08x_service(void)
     while (bno08x_hal_data_pending()) {
         service_pending_locked();
     }
+    restore_after_reset_locked();
     bno08x_unlock();
     return ESP_OK;
 }
@@ -328,8 +389,9 @@ esp_err_t bno08x_get_product_ids(sh2_ProductIds_t *ids)
 static esp_err_t set_config_locked(sh2_SensorId_t sensor, const sh2_SensorConfig_t *config)
 {
     int rc = sh2_setSensorConfig(sensor, config);
-    if (rc == SH2_OK) {
+    if (rc == SH2_OK && sensor < 64) {
         if (config->reportInterval_us != 0) {
+            s_state.configs[sensor] = *config;
             s_state.enabled_mask |= sensor_bit(sensor);
         } else {
             s_state.enabled_mask &= ~sensor_bit(sensor);
@@ -382,6 +444,43 @@ esp_err_t bno08x_disable_all_sensors(void)
     esp_err_t err = disable_all_locked(0);
     bno08x_unlock();
     return err;
+}
+
+/* ---- calibration ---- */
+
+esp_err_t bno08x_set_cal_config(uint8_t sensors)
+{
+    REQUIRE_INIT();
+    bno08x_lock();
+    int rc = sh2_setCalConfig(sensors);
+    if (rc == SH2_OK) {
+        s_state.cal_config = sensors;
+        s_state.cal_config_set = true;
+    }
+    bno08x_unlock();
+    return bno08x_err_from_sh2(rc);
+}
+
+esp_err_t bno08x_set_dcd_autosave(bool enabled)
+{
+    REQUIRE_INIT();
+    bno08x_lock();
+    int rc = sh2_setDcdAutoSave(enabled);
+    if (rc == SH2_OK) {
+        s_state.dcd_autosave = enabled;
+        s_state.dcd_autosave_set = true;
+    }
+    bno08x_unlock();
+    return bno08x_err_from_sh2(rc);
+}
+
+esp_err_t bno08x_save_dcd(void)
+{
+    REQUIRE_INIT();
+    bno08x_lock();
+    int rc = sh2_saveDcdNow();
+    bno08x_unlock();
+    return bno08x_err_from_sh2(rc);
 }
 
 /* ---- power ---- */
@@ -505,5 +604,6 @@ void bno08x_get_stats(bno08x_stats_t *stats)
 {
     if (stats != NULL) {
         bno08x_hal_get_stats(stats);
+        stats->hub_resets = s_state.hub_resets;
     }
 }
