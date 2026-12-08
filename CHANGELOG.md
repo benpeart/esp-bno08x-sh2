@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 (2026-12-08)
 
 - Host tests ([`test/host/`](test/host/)): the component and CEVA's library
   against a simulated BNO08x, run by GitHub Actions on every push (Linux with
