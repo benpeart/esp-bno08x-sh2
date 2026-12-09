@@ -16,6 +16,9 @@
 
 static const char *TAG = "bno08x";
 
+/* Local patch to CEVA's library (sh2/UPSTREAM.md), kept out of sh2.h. */
+int sh2_openNoReset(sh2_Hal_t *pHal, sh2_EventCallback_t *eventCallback, void *eventCookie);
+
 /* Transfers serviced per lock hold, so a busy hub can't starve other callers. */
 #define SERVICE_BATCH 16
 /* The service task re-checks the hub this often even without an interrupt. */
@@ -302,19 +305,46 @@ esp_err_t bno08x_init(const bno08x_config_t *config, bno08x_sensor_cb_t sensor_c
         return err;
     }
 
-    int rc = sh2_open(bno08x_hal_get(), on_async_event, NULL);
-    if (rc != SH2_OK) {
-        ESP_LOGE(TAG, "Sensor hub did not respond after reset (%d)", rc);
-        bno08x_hal_deinit();
-        bno08x_unlock();
-        return ESP_ERR_TIMEOUT;
+    sh2_ProductIds_t ids = {0};
+    int rc = SH2_ERR;
+    bool resumed = false;
+    if (config->resume) {
+        /* Take over the hub as it was left (asleep, after a host deep
+         * sleep), and wake it, if it answers; otherwise reset it below. */
+        bno08x_hal_set_open_without_reset(true);
+        rc = sh2_openNoReset(bno08x_hal_get(), on_async_event, NULL);
+        bno08x_hal_set_open_without_reset(false);
+        if (rc == SH2_OK) {
+            sh2_setSensorCallback(on_sensor_event, NULL);
+            rc = sh2_getProdIds(&ids);
+            if (rc == SH2_OK && ids.numEntries != 0) {
+                rc = sh2_devOn();
+                resumed = (rc == SH2_OK);
+            }
+            if (!resumed) {
+                ESP_LOGW(TAG, "Sensor hub did not answer without a reset (%d); resetting it", rc);
+                sh2_close();
+            }
+        }
     }
-    sh2_setSensorCallback(on_sensor_event, NULL);
+
+    if (!resumed) {
+        rc = sh2_open(bno08x_hal_get(), on_async_event, NULL);
+        if (rc != SH2_OK) {
+            ESP_LOGE(TAG, "Sensor hub did not respond after reset (%d)", rc);
+            bno08x_hal_deinit();
+            bno08x_unlock();
+            return ESP_ERR_TIMEOUT;
+        }
+        sh2_setSensorCallback(on_sensor_event, NULL);
+    }
 
     /* sh2_open() succeeds even if the hub never announced itself, so prove
-     * the link works with a real request/response. */
-    sh2_ProductIds_t ids = {0};
-    rc = sh2_getProdIds(&ids);
+     * the link works with a real request/response (a resumed hub already has). */
+    if (!resumed) {
+        memset(&ids, 0, sizeof(ids));
+        rc = sh2_getProdIds(&ids);
+    }
     if (rc != SH2_OK || ids.numEntries == 0) {
         ESP_LOGE(TAG, "Sensor hub is not answering requests (%d)", rc);
         sh2_close();
@@ -322,9 +352,9 @@ esp_err_t bno08x_init(const bno08x_config_t *config, bno08x_sensor_cb_t sensor_c
         bno08x_unlock();
         return ESP_ERR_TIMEOUT;
     }
-    ESP_LOGI(TAG, "BNO08x part %" PRIu32 ", firmware %u.%u.%u build %" PRIu32, ids.entry[0].swPartNumber,
+    ESP_LOGI(TAG, "BNO08x part %" PRIu32 ", firmware %u.%u.%u build %" PRIu32 "%s", ids.entry[0].swPartNumber,
              ids.entry[0].swVersionMajor, ids.entry[0].swVersionMinor, ids.entry[0].swVersionPatch,
-             ids.entry[0].swBuildNumber);
+             ids.entry[0].swBuildNumber, resumed ? " (resumed without reset)" : "");
 
     if (config->service_task) {
         s_state.task_done = xSemaphoreCreateBinary();

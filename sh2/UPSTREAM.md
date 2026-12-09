@@ -21,6 +21,14 @@ requests and then fails with `SH2_ERR_TIMEOUT`, as it already does for
 requests that have their own timeout. The component sets the value from
 `CONFIG_BNO08X_SH2_OP_TIMEOUT_MS`.
 
+### sh2.c: open a session without a reset
+
+`sh2_open()` waits up to 200 ms for the "reset complete" message a hub sends
+as it boots. `sh2_openNoReset()` opens the session the same way but without
+that wait, for a hub the HAL did not reset (`bno08x_config_t.resume`, after
+an ESP deep sleep). It is declared in `src/bno08x_sh2.c`, so `sh2.h` stays
+unmodified.
+
 ## Updating
 
 1. Copy the `.c` and `.h` files, `NOTICE.txt` and `README.md` from the new

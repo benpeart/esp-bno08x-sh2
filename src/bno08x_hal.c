@@ -51,6 +51,7 @@ typedef struct {
     bool bus_initialized_here;
     bool isr_added;
     bool parked;
+    bool open_without_reset; /* the next open() takes over the running hub */
 
     /* DMA-capable. tx_buf is all zeros except while a write is in flight. */
     uint8_t *tx_buf;
@@ -207,6 +208,16 @@ static int hal_open(sh2_Hal_t *self)
      * H_INTN, so drive it high before anything else. */
     if (s_hal.cfg.pin_wake != GPIO_NUM_NC) {
         gpio_set_level(s_hal.cfg.pin_wake, 1);
+    }
+
+    if (s_hal.open_without_reset) {
+        /* The hub kept running (bno08x_config_t.resume): no reset, no boot
+         * to wait for. A report it queued (the wake event) may already be
+         * holding H_INTN low; the level, not the edge, is what reads go by. */
+        s_hal.awaiting_first_hint = false;
+        xSemaphoreTake(s_hal.hint_sem, 0);
+        gpio_intr_enable(s_hal.cfg.pin_hintn);
+        return SH2_OK;
     }
 
     gpio_intr_disable(s_hal.cfg.pin_hintn);
@@ -389,10 +400,6 @@ esp_err_t bno08x_hal_init(const bno08x_config_t *config)
     s_hal.hal.write = hal_write;
     s_hal.hal.getTimeUs = hal_get_time_us;
 
-    /* Undo bno08x_hold_pins_for_deep_sleep() from before a deep sleep;
-     * held pads ignore all writes. */
-    bno08x_release_pin_holds(cfg);
-
     s_hal.hint_sem = xSemaphoreCreateBinaryStatic(&s_hal.hint_sem_buf);
 
     s_hal.tx_buf = heap_caps_calloc(1, BNO08X_SPI_MAX_TRANSFER, MALLOC_CAP_DMA);
@@ -403,7 +410,8 @@ esp_err_t bno08x_hal_init(const bno08x_config_t *config)
     }
 
     /* Outputs: set the level before switching the pad to output so it never
-     * glitches. CS, RST and WAKE all idle high. */
+     * glitches. CS, RST and WAKE all idle high, and so do SCLK and MOSI
+     * (SPI mode 3) until the SPI driver takes them over. */
     uint64_t out_mask = 1ULL << cfg->pin_cs;
     gpio_set_level(cfg->pin_cs, 1);
     if (cfg->pin_wake != GPIO_NUM_NC) {
@@ -413,6 +421,11 @@ esp_err_t bno08x_hal_init(const bno08x_config_t *config)
     if (cfg->pin_rst != GPIO_NUM_NC) {
         gpio_set_level(cfg->pin_rst, 1);
         out_mask |= 1ULL << cfg->pin_rst;
+    }
+    if (cfg->init_bus) {
+        gpio_set_level(cfg->pin_sclk, 1);
+        gpio_set_level(cfg->pin_mosi, 1);
+        out_mask |= (1ULL << cfg->pin_sclk) | (1ULL << cfg->pin_mosi);
     }
     gpio_config_t out = {
         .pin_bit_mask = out_mask,
@@ -429,6 +442,16 @@ esp_err_t bno08x_hal_init(const bno08x_config_t *config)
     if (cfg->pin_rst != GPIO_NUM_NC) {
         gpio_set_level(cfg->pin_rst, 1);
     }
+    if (cfg->init_bus) {
+        gpio_set_level(cfg->pin_sclk, 1);
+        gpio_set_level(cfg->pin_mosi, 1);
+    }
+
+    /* Only now undo bno08x_hold_pins_for_deep_sleep() from before a deep
+     * sleep: held pads ignore writes, and released before the outputs above
+     * were set they would float for a moment, which a hub that kept running
+     * (bno08x_config_t.resume) could see. */
+    bno08x_release_pin_holds(cfg);
 
     gpio_config_t in = {
         .pin_bit_mask = 1ULL << cfg->pin_hintn,
@@ -478,6 +501,22 @@ esp_err_t bno08x_hal_init(const bno08x_config_t *config)
     err = spi_bus_add_device(cfg->spi_host, &dev, &s_hal.spi);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "spi_bus_add_device failed: %s", esp_err_to_name(err));
+        goto fail;
+    }
+
+    /* The SPI peripheral idles SCLK low until its first mode-3 transaction
+     * sets it high. If that first rising edge came with CS low, the hub would
+     * read it as a data bit and see the whole transfer shifted by one bit
+     * (harmless while it is held in reset, not when it kept running). Clock
+     * one byte with CS high so SCLK already idles high when CS first falls. */
+    err = spi_device_acquire_bus(s_hal.spi, portMAX_DELAY);
+    if (err == ESP_OK) {
+        spi_transaction_t idle = {.length = 8, .tx_buffer = s_hal.tx_buf, .rx_buffer = s_hal.rx_buf};
+        err = spi_device_polling_transmit(s_hal.spi, &idle);
+        spi_device_release_bus(s_hal.spi);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SPI idle-level setup failed: %s", esp_err_to_name(err));
         goto fail;
     }
     return ESP_OK;
@@ -594,6 +633,11 @@ esp_err_t bno08x_hal_park_for_deep_sleep(void)
     gpio_deep_sleep_hold_en();
 #endif
     return ESP_OK;
+}
+
+void bno08x_hal_set_open_without_reset(bool enable)
+{
+    s_hal.open_without_reset = enable;
 }
 
 bool bno08x_hal_is_parked(void)

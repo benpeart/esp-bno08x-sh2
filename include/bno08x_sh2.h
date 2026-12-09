@@ -103,6 +103,20 @@ typedef struct {
      * WAKE, if fitted), ms. On timeout the command fails with SH2_ERR_TIMEOUT.
      */
     uint32_t write_timeout_ms;
+
+    /**
+     * If true, bno08x_init() first tries to take over the hub as it was left,
+     * without resetting it: typically after an ESP deep sleep that followed
+     * bno08x_sleep_until_motion(), where a reset (and the hub's reboot) is
+     * most of the start-up time. The hub must answer a product ID request;
+     * then it is taken out of its sleep state (bno08x_wake()). If it does not
+     * answer, init resets it as usual. On a resumed session the hub keeps the
+     * sensors and settings it had (including the wake sensor), and no
+     * SH2_RESET event is reported; the component's own record of enabled
+     * sensors starts empty, so settings made before the deep sleep are not
+     * restored after a later hub reset unless they are made again.
+     */
+    bool resume;
 } bno08x_config_t;
 
 /** Defaults for everything except the host and pins. */
@@ -145,8 +159,9 @@ typedef void (*bno08x_sensor_cb_t)(const sh2_SensorValue_t *value, void *arg);
 typedef void (*bno08x_event_cb_t)(const sh2_AsyncEvent_t *event, void *arg);
 
 /**
- * Configure the pins and SPI device, hard-reset the hub, and open the SH-2
- * session. Releases any deep-sleep holds left on the hub's pins by
+ * Configure the pins and SPI device, hard-reset the hub (or, with
+ * config->resume, take it over without a reset if it answers), and open the
+ * SH-2 session. Releases any deep-sleep holds left on the hub's pins by
  * bno08x_hold_pins_for_deep_sleep(). Returns ESP_ERR_TIMEOUT if the hub does
  * not answer, ESP_ERR_INVALID_STATE if already initialized.
  */
@@ -249,7 +264,8 @@ typedef struct {
  * as a wake-up source (wake-up + always-on). When the sensor fires, the hub
  * raises H_INTN; arm H_INTN (active low) as the host's wake source, e.g. with
  * esp_sleep_enable_ext0_wakeup(pin_hintn, 0). Call bno08x_wake() (or simply
- * re-run bno08x_init(), which resets the hub) to resume normal operation.
+ * re-run bno08x_init(), which resets the hub unless config->resume is set)
+ * to resume normal operation.
  */
 esp_err_t bno08x_sleep_until_motion(const bno08x_wake_config_t *wake);
 
@@ -282,7 +298,7 @@ typedef struct {
     uint32_t wake_timeouts;      /**< Writes abandoned waiting for H_INTN. */
     uint32_t spi_errors;         /**< SPI driver errors. */
     uint32_t invalid_headers;    /**< Transfers whose header read as 0xFFFF (hub absent?). */
-    uint32_t hub_resets;         /**< Hub resets reported, including the one at start-up. */
+    uint32_t hub_resets;         /**< Hub resets reported, including the one at start-up (none if resumed). */
 } bno08x_stats_t;
 
 /** Read the HAL's diagnostic counters. */

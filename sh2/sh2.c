@@ -1855,8 +1855,9 @@ static void shtpEventCallback(void *cookie, shtp_Event_t shtpEvent) {
  * @param  eventCookie Will be passed to eventCallback.
  * @return SH2_OK (0), on success.  Negative value from sh2_err.h on error.
  */
-int sh2_open(sh2_Hal_t *pHal,
-             sh2_EventCallback_t *eventCallback, void *eventCookie)
+static int openSession(sh2_Hal_t *pHal,
+                       sh2_EventCallback_t *eventCallback, void *eventCookie,
+                       bool waitForReset)
 {
     sh2_t *pSh2 = &_sh2;
     
@@ -1898,9 +1899,12 @@ int sh2_open(sh2_Hal_t *pHal,
 
     // Wait for reset notifications to arrive.
     // The client can't talk to the sensor hub until that happens.
+    // esp-bno08x-sh2 local patch: not when resuming a hub that was not reset
+    // (sh2_openNoReset()), which sends no such notification.
     uint32_t start_us = pSh2->pHal->getTimeUs(pSh2->pHal);
     uint32_t now_us = start_us;
-    while (((now_us - start_us) < ADVERT_TIMEOUT_US) &&
+    while (waitForReset &&
+           ((now_us - start_us) < ADVERT_TIMEOUT_US) &&
            (!pSh2->resetComplete))
     {
         shtp_service(pSh2->pShtp);
@@ -1909,6 +1913,24 @@ int sh2_open(sh2_Hal_t *pHal,
     
     // No errors.
     return SH2_OK;
+}
+
+int sh2_open(sh2_Hal_t *pHal,
+             sh2_EventCallback_t *eventCallback, void *eventCookie)
+{
+    return openSession(pHal, eventCallback, eventCookie, true);
+}
+
+/**
+ * esp-bno08x-sh2 local patch: open a session with a hub that is already
+ * running (the HAL's open() did not reset it), without waiting for the
+ * reset notification that a booting hub sends. The caller should prove the
+ * hub is answering with a request, e.g. sh2_getProdIds().
+ */
+int sh2_openNoReset(sh2_Hal_t *pHal,
+                    sh2_EventCallback_t *eventCallback, void *eventCookie)
+{
+    return openSession(pHal, eventCallback, eventCookie, false);
 }
 
 /**

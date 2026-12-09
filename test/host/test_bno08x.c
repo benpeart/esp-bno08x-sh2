@@ -883,6 +883,92 @@ static void test_hold_pins_then_start_again(void)
     CHECK_ERR(bno08x_deinit(), ESP_OK);
 }
 
+/* Put the hub to sleep and park the pins, as before an ESP deep sleep, then
+ * close the session as a reboot would (the hub stays asleep). */
+static void sleep_and_park(const bno08x_config_t *c)
+{
+    start(c);
+    enable_motion_sensors();
+    settle();
+    fake_hub_stability_on_enable(STABILITY_ENTERED, 10 * MS);
+    CHECK_ERR(bno08x_sleep_until_motion(&k_wake), ESP_OK);
+    CHECK_ERR(bno08x_hold_pins_for_deep_sleep(), ESP_OK);
+    CHECK_ERR(bno08x_deinit(), ESP_OK);
+    CHECK(fake_hub()->asleep);
+}
+
+static void test_resume_after_deep_sleep(void)
+{
+    bno08x_config_t c = test_config();
+    sleep_and_park(&c);
+    const uint32_t pin_resets = fake_hub()->pin_resets;
+    const uint32_t boots = fake_hub()->boots;
+    const int resets_seen = g_rec.resets;
+
+    /* The motion that wakes the host is still queued, holding H_INTN low. */
+    fake_hub_queue_stability(STABILITY_EXITED, 1 * MS);
+    fake_advance_ms(5);
+    CHECK_EQ(fake_gpio_level(PIN_HINTN), 0);
+
+    c.resume = true;
+    const uint64_t t = fake_now_us();
+    CHECK_ERR(init(&c), ESP_OK);
+    CHECK(fake_now_us() - t < 10 * MS); /* no reset, no reboot to wait for */
+    CHECK_EQ(fake_hub()->pin_resets, pin_resets);
+    CHECK_EQ(fake_hub()->boots, boots);
+    CHECK(!fake_hub()->asleep);
+    CHECK_EQ(g_rec.resets, resets_seen);
+    CHECK_EQ(stats().hub_resets, 0);
+    CHECK(!fake_gpio_held(PIN_CS));
+    CHECK(fake_log_contains("(resumed without reset)"));
+
+    /* The hub kept its settings, including the wake sensor. */
+    CHECK_EQ(fake_hub()->features[SH2_STABILITY_DETECTOR].flags, FAKE_FEAT_WAKE | FAKE_FEAT_ALWAYS_ON);
+
+    /* The queued motion report is delivered, and the session works. */
+    settle();
+    CHECK(g_rec.reports[SH2_STABILITY_DETECTOR] > 0);
+    CHECK(g_rec.last[SH2_STABILITY_DETECTOR].un.stabilityDetector.stability & STABILITY_EXITED);
+    CHECK_ERR(bno08x_enable_sensor(SH2_GAME_ROTATION_VECTOR, 10000), ESP_OK);
+    CHECK_EQ(fake_hub()->features[SH2_GAME_ROTATION_VECTOR].interval_us, 10000);
+    CHECK_ERR(bno08x_deinit(), ESP_OK);
+}
+
+static void test_resume_falls_back_to_reset(void)
+{
+    bno08x_config_t c = test_config();
+    sleep_and_park(&c);
+    const uint32_t pin_resets = fake_hub()->pin_resets;
+
+    fake_hub_silent_until_reset();
+    c.resume = true;
+    CHECK_ERR(init(&c), ESP_OK);
+    CHECK_EQ(fake_hub()->pin_resets, pin_resets + 1);
+    CHECK(!fake_hub()->asleep);
+    CHECK(fake_log_contains("did not answer without a reset"));
+    CHECK(!fake_log_contains("(resumed without reset)"));
+    CHECK_EQ(fake_hub()->features[SH2_STABILITY_DETECTOR].interval_us, 0); /* forgotten by the reset */
+    CHECK_ERR(bno08x_deinit(), ESP_OK);
+}
+
+static void test_resume_after_power_on(void)
+{
+    /* A hub that has just booted interrupts the resume with its reset
+     * notice; init then resets it as usual. */
+    bno08x_config_t c = test_config();
+    c.resume = true;
+    attach_hub(&c);
+    fake_advance_ms(100); /* booted, start-up messages queued */
+    CHECK_ERR(init(&c), ESP_OK);
+    settle();
+    CHECK_EQ(fake_hub()->pin_resets, 1);
+    CHECK(!fake_log_contains("(resumed without reset)"));
+    CHECK(stats().hub_resets >= 1);
+    CHECK_ERR(bno08x_enable_sensor(SH2_GAME_ROTATION_VECTOR, 10000), ESP_OK);
+    CHECK_EQ(fake_hub()->features[SH2_GAME_ROTATION_VECTOR].interval_us, 10000);
+    CHECK_ERR(bno08x_deinit(), ESP_OK);
+}
+
 /* ---- runner ---- */
 
 typedef struct {
@@ -925,6 +1011,9 @@ static const test_t k_tests[] = {
     TEST(test_sleep_rejects_bad_wake_config),
     TEST(test_sleep_fails_cleanly_if_wake_sensor_cannot_be_set),
     TEST(test_hold_pins_then_start_again),
+    TEST(test_resume_after_deep_sleep),
+    TEST(test_resume_falls_back_to_reset),
+    TEST(test_resume_after_power_on),
 };
 
 int main(int argc, char **argv)

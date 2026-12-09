@@ -403,6 +403,9 @@ struct fake_spi_device {
 static bool s_bus_initialized[NUM_HOSTS];
 static struct fake_spi_device s_devices[MAX_DEVICES];
 static int s_spi_fail_next;
+/* SCLK idles low from spi_bus_initialize() until the first mode-3 transfer
+ * (one bus is enough for these tests). */
+static bool s_sclk_idle_high;
 
 esp_err_t spi_bus_initialize(spi_host_device_t host, const spi_bus_config_t *config, spi_dma_chan_t dma)
 {
@@ -417,6 +420,7 @@ esp_err_t spi_bus_initialize(spi_host_device_t host, const spi_bus_config_t *con
         fake_violation("SPI bus max_transfer_sz %d is too small for SHTP", config->max_transfer_sz);
     }
     s_bus_initialized[host] = true;
+    s_sclk_idle_high = false;
     return ESP_OK;
 }
 
@@ -509,9 +513,17 @@ esp_err_t spi_device_polling_transmit(spi_device_handle_t handle, spi_transactio
     }
     const size_t n = t->length / 8;
     fake_hub_spi_exchange((const uint8_t *)t->tx_buffer, (uint8_t *)t->rx_buffer, n);
+    if (handle->config.mode == 3) {
+        s_sclk_idle_high = true;
+    }
     /* At 3 MHz a byte takes about 2.7 us. */
     run_until(s_now_us + ((uint64_t)n * 8u * 1000000u) / (uint64_t)handle->config.clock_speed_hz);
     return ESP_OK;
+}
+
+bool fake_spi_sclk_idle_high(void)
+{
+    return s_sclk_idle_high;
 }
 
 bool fake_spi_bus_initialized(int host)

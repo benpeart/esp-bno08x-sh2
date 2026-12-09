@@ -84,6 +84,9 @@ void fake_hub_reset_on_next_set_feature(void);
 /** Apply requests but send no responses (command, product ID or feature responses). */
 void fake_hub_set_silent(bool silent);
 
+/** As fake_hub_set_silent(true), until the hub next resets. */
+void fake_hub_silent_until_reset(void);
+
 /** Clock 0xFF for the whole of the next transfer and keep its packet for later. */
 void fake_hub_corrupt_next_transfer(void);
 

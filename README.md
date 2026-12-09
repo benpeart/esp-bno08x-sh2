@@ -170,6 +170,15 @@ For ESP deep sleep, follow it with `bno08x_hold_pins_for_deep_sleep()`, arm
 H_INTN low as the wake-up source and call `esp_deep_sleep_start()`. On the
 next boot, `bno08x_init()` releases the pin holds and resets the hub.
 
+Resetting the hub after every wake costs time: on a BNO085, about 170 ms of
+reset, reboot and handshake. Set `resume` in the configuration on a
+deep-sleep wake (`esp_reset_reason() == ESP_RST_DEEPSLEEP`) and
+`bno08x_init()` takes over the hub as it was left instead, in a few
+milliseconds: it checks that the hub answers a product ID request and takes
+it out of its sleep state. The hub keeps its sensors and settings, including
+the wake sensor, which you will usually want to disable. If the hub does not
+answer (or has just rebooted), `bno08x_init()` resets it as usual.
+
 Not every part supports every wake sensor. The BNO085 datasheet, for
 example, does not list the pickup detector. Check with `sh2_getMetadata()`.
 

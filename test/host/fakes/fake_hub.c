@@ -85,6 +85,7 @@ static struct {
     int num_scheduled;
 
     bool silent;
+    bool silent_until_reset;
     bool reset_on_set_feature;
     bool corrupt_next;
     bool stability_on_enable;
@@ -180,6 +181,10 @@ static void dequeue(void)
 
 static void forget_everything(void)
 {
+    if (h.silent_until_reset) {
+        h.silent = false;
+        h.silent_until_reset = false;
+    }
     memset(h.pub.features, 0, sizeof(h.pub.features));
     h.pub.cal_config = FAKE_HUB_DEFAULT_CAL_CONFIG;
     h.pub.dcd_autosave = true;
@@ -430,6 +435,11 @@ static void cs_fell(void)
     } else if (h.hint != 0) {
         fake_violation("CS asserted without H_INTN");
     }
+    if (!fake_spi_sclk_idle_high()) {
+        /* Mode 3: the first rising edge of SCLK would be read as a data bit,
+         * shifting the whole transfer (seen on a real BNO085). */
+        fake_violation("CS asserted while SCLK idles low");
+    }
     h.cs_low = true;
     h.hint_us = NONE;
     set_hint(1);
@@ -512,8 +522,16 @@ void fake_hub_pin_written(int pin, int level)
 
 void fake_hub_spi_exchange(const uint8_t *tx, uint8_t *rx, size_t n)
 {
-    if (h.attached && !h.cs_low) {
-        fake_violation("SPI clocked with CS high");
+    if (!h.cs_low) {
+        /* Ignored by the hub. Allowed only to set SCLK's idle level after
+         * spi_bus_initialize(); otherwise it is a CS bug. */
+        if (h.attached && fake_spi_sclk_idle_high()) {
+            fake_violation("SPI clocked with CS high");
+        }
+        if (rx != NULL) {
+            memset(rx, 0xFF, n);
+        }
+        return;
     }
     for (size_t i = 0; i < n; i++) {
         const size_t pos = h.clocked + i;
@@ -618,6 +636,13 @@ void fake_hub_reset_on_next_set_feature(void)
 void fake_hub_set_silent(bool silent)
 {
     h.silent = silent;
+    h.silent_until_reset = false;
+}
+
+void fake_hub_silent_until_reset(void)
+{
+    h.silent = true;
+    h.silent_until_reset = true;
 }
 
 void fake_hub_corrupt_next_transfer(void)

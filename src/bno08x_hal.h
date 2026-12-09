@@ -36,6 +36,9 @@ bool bno08x_hal_wait_for_data(TickType_t timeout);
  */
 esp_err_t bno08x_hal_park_for_deep_sleep(void);
 
+/** If true, the next open() takes over the running hub instead of resetting it. */
+void bno08x_hal_set_open_without_reset(bool enable);
+
 /** True once bno08x_hal_park_for_deep_sleep() has run. */
 bool bno08x_hal_is_parked(void);
 

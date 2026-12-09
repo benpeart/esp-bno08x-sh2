@@ -54,6 +54,8 @@ void fake_gpio_input_changed(int pin, int level);
 
 /* ---- SPI ---- */
 bool fake_spi_bus_initialized(int host);
+/** False from spi_bus_initialize() until the first mode-3 transfer sets SCLK's idle level high. */
+bool fake_spi_sclk_idle_high(void);
 int fake_spi_devices(void);
 /** Make the next `count` spi_device_polling_transmit() calls fail. */
 void fake_spi_fail_next(int count);

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- `bno08x_config_t.resume`: after an ESP deep sleep, `bno08x_init()` takes
+  over the hub as it was left instead of resetting it (about 170 ms faster
+  on a BNO085), and resets it if it does not answer. Uses a local patch to
+  the SH-2 library, `sh2_openNoReset()` (see `sh2/UPSTREAM.md`).
+- Fix: the first SPI transfer after `bno08x_init()` was shifted by one bit,
+  because SCLK still idled low (the SPI peripheral's default) when CS first
+  fell, and the hub read the first rising edge as data. A reset hid it.
+  `bno08x_init()` now clocks one byte with CS high to set the idle level
+  first, and drives the bus pins high before releasing deep-sleep pad holds.
+
 ## 0.1.1 (2026-12-08)
 
 - Host tests ([`test/host/`](test/host/)): the component and CEVA's library
