@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-09)
 
 - `bno08x_config_t.resume`: after an ESP deep sleep, `bno08x_init()` takes
   over the hub as it was left instead of resetting it (about 170 ms faster

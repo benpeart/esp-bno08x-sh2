@@ -57,7 +57,7 @@ Add it to your project's `main/idf_component.yml`:
 dependencies:
   esp-bno08x-sh2:
     git: https://github.com/benpeart/esp-bno08x-sh2.git
-    version: v0.1.1
+    version: v0.2.0
 ```
 
 Or clone this repository into your project's `components/` folder.
