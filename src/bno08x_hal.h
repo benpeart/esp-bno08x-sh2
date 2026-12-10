@@ -30,6 +30,10 @@ bool bno08x_hal_data_pending(void);
 /** Wait up to `timeout` for bno08x_hal_data_pending() to become true. */
 bool bno08x_hal_wait_for_data(TickType_t timeout);
 
+/* Re-enable the H_INTN interrupt (it turns itself off when it fires) before
+ * blocking on something it should wake. */
+void bno08x_hal_arm_hint(void);
+
 /**
  * Park the pins for deep sleep (see bno08x_hold_pins_for_deep_sleep()).
  * After this, the HAL refuses all transfers.

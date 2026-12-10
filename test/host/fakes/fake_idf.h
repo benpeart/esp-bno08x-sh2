@@ -49,6 +49,10 @@ bool fake_gpio_has_pullup(int pin);
 bool fake_gpio_held(int pin);
 bool fake_gpio_deep_sleep_hold(void);
 bool fake_gpio_isr_added(int pin);
+/* gpio_wakeup_enable() type for the pin (GPIO_INTR_DISABLE if none). */
+int fake_gpio_wakeup_type(int pin);
+/* esp_sleep_enable_gpio_wakeup() was called. */
+bool fake_sleep_gpio_wakeup_enabled(void);
 /** Called by the hub when it changes an input pin (H_INTN); runs the ISR on a falling edge. */
 void fake_gpio_input_changed(int pin, int level);
 

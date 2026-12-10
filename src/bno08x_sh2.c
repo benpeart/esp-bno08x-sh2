@@ -211,6 +211,7 @@ static void service_task(void *arg)
 {
     (void)arg;
     while (!s_state.task_stop) {
+        bno08x_hal_arm_hint();
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(SERVICE_IDLE_POLL_MS));
         if (s_state.task_stop) {
             break;

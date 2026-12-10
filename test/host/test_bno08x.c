@@ -274,6 +274,9 @@ static void test_init_resets_hub_and_reads_product_ids(void)
     CHECK(fake_gpio_is_output(PIN_WAKE) && fake_gpio_level(PIN_WAKE) == 1);
     CHECK(fake_gpio_has_pullup(PIN_HINTN));
     CHECK(fake_gpio_isr_added(PIN_HINTN));
+    /* A report wakes the chip from light sleep, which only a level can do. */
+    CHECK_EQ(fake_gpio_wakeup_type(PIN_HINTN), GPIO_INTR_LOW_LEVEL);
+    CHECK(fake_sleep_gpio_wakeup_enabled());
     CHECK(fake_log_contains("BNO08x part 10004148, firmware 3.2.13 build 6"));
 
     sh2_ProductIds_t ids = {0};
@@ -291,6 +294,7 @@ static void test_init_resets_hub_and_reads_product_ids(void)
     CHECK_EQ(fake_gpio_level(PIN_RST), 0); /* the hub is held in reset */
     CHECK(!fake_spi_bus_initialized(SPI2_HOST));
     CHECK(!fake_gpio_isr_added(PIN_HINTN));
+    CHECK_EQ(fake_gpio_wakeup_type(PIN_HINTN), GPIO_INTR_DISABLE);
 }
 
 static void test_init_fails_without_hub(void)
@@ -689,6 +693,16 @@ static void test_service_task_delivers_reports(void)
     CHECK_EQ(g_rec.reports[SH2_GAME_ROTATION_VECTOR], 1);
     CHECK(g_rec.report_task == task);
 
+    /* The level interrupt turned itself off when it fired; the task turns it
+     * back on before it waits, so the next report is seen at once too. */
+    for (int i = 2; i <= 5; i++) {
+        fake_hub_queue_game_rv(0, 0, 0, 0x4000, 10 * MS);
+        fake_advance_ms(11);
+        CHECK(fake_task_info(task).notifications > 0);
+        fake_run_tasks();
+        CHECK_EQ(g_rec.reports[SH2_GAME_ROTATION_VECTOR], i);
+    }
+
     CHECK_ERR(bno08x_deinit(), ESP_OK);
     CHECK(!fake_task_info(task).exists);
 }
@@ -868,6 +882,7 @@ static void test_hold_pins_then_start_again(void)
     CHECK(!fake_gpio_is_output(PIN_MISO));
     CHECK(fake_gpio_has_pullup(PIN_MISO));
     CHECK(fake_gpio_deep_sleep_hold());
+    CHECK_EQ(fake_gpio_wakeup_type(PIN_HINTN), GPIO_INTR_DISABLE); /* deep sleep wakes through EXT0/EXT1 */
     CHECK(fake_hub()->asleep);
 
     /* Parked: no more SPI. */

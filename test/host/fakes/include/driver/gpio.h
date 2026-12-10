@@ -58,6 +58,8 @@ esp_err_t gpio_set_level(gpio_num_t pin, uint32_t level);
 int gpio_get_level(gpio_num_t pin);
 esp_err_t gpio_intr_enable(gpio_num_t pin);
 esp_err_t gpio_intr_disable(gpio_num_t pin);
+esp_err_t gpio_wakeup_enable(gpio_num_t pin, gpio_int_type_t intr_type);
+esp_err_t gpio_wakeup_disable(gpio_num_t pin);
 esp_err_t gpio_install_isr_service(int flags);
 esp_err_t gpio_isr_handler_add(gpio_num_t pin, gpio_isr_t handler, void *arg);
 esp_err_t gpio_isr_handler_remove(gpio_num_t pin);

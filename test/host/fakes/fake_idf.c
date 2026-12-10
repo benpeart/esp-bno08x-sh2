@@ -203,12 +203,38 @@ typedef struct {
     gpio_isr_t isr;
     void *isr_arg;
     bool held;
+    gpio_int_type_t wakeup_type; /* gpio_wakeup_enable(), or GPIO_INTR_DISABLE */
 } fake_pin_t;
 
 static fake_pin_t s_pins[NUM_PINS];
 static bool s_isr_service;
 static bool s_deep_sleep_hold;
 static bool s_in_isr;
+static bool s_sleep_gpio_wakeup;
+
+static bool level_wanted(const fake_pin_t *p, int level)
+{
+    return (p->intr_type == GPIO_INTR_LOW_LEVEL && level == 0) ||
+           (p->intr_type == GPIO_INTR_HIGH_LEVEL && level == 1);
+}
+
+/* A level interrupt fires while the level lasts: on the real chip one that is
+ * still enabled when its ISR returns fires again at once, forever. */
+static void fire_level_isr(int pin)
+{
+    fake_pin_t *p = &s_pins[pin];
+    if (!s_isr_service || !p->intr_enabled || p->isr == NULL ||
+        !level_wanted(p, gpio_get_level((gpio_num_t)pin))) {
+        return;
+    }
+    s_in_isr = true;
+    p->isr(p->isr_arg);
+    s_in_isr = false;
+    if (p->intr_enabled && level_wanted(p, gpio_get_level((gpio_num_t)pin))) {
+        fake_violation("level interrupt on pin %d still enabled after its ISR: it would fire forever", pin);
+        p->intr_enabled = false;
+    }
+}
 
 static fake_pin_t *pin_or_fail(gpio_num_t pin, const char *function)
 {
@@ -275,6 +301,7 @@ esp_err_t gpio_intr_enable(gpio_num_t pin)
         return ESP_ERR_INVALID_ARG;
     }
     p->intr_enabled = true;
+    fire_level_isr((int)pin);
     return ESP_OK;
 }
 
@@ -286,6 +313,46 @@ esp_err_t gpio_intr_disable(gpio_num_t pin)
     }
     p->intr_enabled = false;
     return ESP_OK;
+}
+
+esp_err_t gpio_wakeup_enable(gpio_num_t pin, gpio_int_type_t intr_type)
+{
+    fake_pin_t *p = pin_or_fail(pin, "gpio_wakeup_enable");
+    if (p == NULL || (intr_type != GPIO_INTR_LOW_LEVEL && intr_type != GPIO_INTR_HIGH_LEVEL)) {
+        return ESP_ERR_INVALID_ARG; /* as on the chip: light sleep wakes on a level only */
+    }
+    if (p->intr_type != intr_type) {
+        /* The real function also sets the pin's interrupt type. */
+        fake_violation("gpio_wakeup_enable() on pin %d changes its interrupt type", (int)pin);
+    }
+    p->wakeup_type = intr_type;
+    return ESP_OK;
+}
+
+esp_err_t gpio_wakeup_disable(gpio_num_t pin)
+{
+    fake_pin_t *p = pin_or_fail(pin, "gpio_wakeup_disable");
+    if (p == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    p->wakeup_type = GPIO_INTR_DISABLE;
+    return ESP_OK;
+}
+
+esp_err_t esp_sleep_enable_gpio_wakeup(void)
+{
+    s_sleep_gpio_wakeup = true;
+    return ESP_OK;
+}
+
+int fake_gpio_wakeup_type(int pin)
+{
+    return (int)s_pins[pin].wakeup_type;
+}
+
+bool fake_sleep_gpio_wakeup_enabled(void)
+{
+    return s_sleep_gpio_wakeup;
 }
 
 esp_err_t gpio_install_isr_service(int flags)
@@ -359,6 +426,7 @@ void fake_gpio_input_changed(int pin, int level)
         p->isr(p->isr_arg);
         s_in_isr = false;
     }
+    fire_level_isr(pin);
 }
 
 int fake_gpio_level(int pin)
@@ -879,6 +947,7 @@ void fake_reset(void)
     s_isr_service = false;
     s_deep_sleep_hold = false;
     s_in_isr = false;
+    s_sleep_gpio_wakeup = false;
 
     memset(s_bus_initialized, 0, sizeof(s_bus_initialized));
     memset(s_devices, 0, sizeof(s_devices));

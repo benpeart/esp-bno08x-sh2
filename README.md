@@ -100,7 +100,11 @@ See [`examples/basic_spi`](examples/basic_spi) and
 
 `bno08x_init()` resets the hub, opens an SH-2 session and confirms the hub
 answers by reading its product IDs. By default it then starts a service task
-that wakes on every H_INTN edge and reads whatever the hub has queued.
+that wakes whenever the hub pulls H_INTN low and reads whatever it has
+queued. H_INTN is also set up to wake the chip from light sleep, so with
+automatic light sleep (`CONFIG_PM_ENABLE` and tickless idle) reports are
+still read as they arrive, not at the next timer wake. This enables the
+GPIO light-sleep wake source (`esp_sleep_enable_gpio_wakeup()`).
 
 - The **sensor callback** receives every report, already decoded into a
   `sh2_SensorValue_t`.

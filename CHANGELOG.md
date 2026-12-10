@@ -6,6 +6,14 @@
   again at once. The detector also reports at its interval while nothing
   changes, and every report pulls H_INTN low. `bno08x_sleep_until_motion()`
   now has it report changes only.
+- Fix: with automatic light sleep, reports were read late and in bursts (a
+  100 Hz sensor arrived at about 44 Hz), because an H_INTN edge interrupt
+  does not wake the chip, only its next timer does. H_INTN is now a
+  light-sleep wake source (`gpio_wakeup_enable()` and
+  `esp_sleep_enable_gpio_wakeup()`), which takes a level interrupt: it
+  turns itself off when it fires, and the component turns it back on
+  before each wait. Deep sleep is unchanged: the wake source is removed
+  when the pins are parked.
 
 ## 0.2.0 (2026-12-09)
 

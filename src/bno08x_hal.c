@@ -28,6 +28,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "esp_sleep.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -64,6 +65,7 @@ typedef struct {
     TaskHandle_t volatile notify_task;
 
     /* Shared with the ISR. */
+    volatile bool hint_irq_on; /* the driver wants H_INTN interrupts (see hint_irq()) */
     volatile uint32_t hint_time_us;
     volatile bool awaiting_first_hint;
 
@@ -77,9 +79,34 @@ static inline bool hint_asserted(void)
     return gpio_get_level(s_hal.cfg.pin_hintn) == 0;
 }
 
+/*
+ * H_INTN interrupts are level-triggered (low), because under automatic light
+ * sleep only a level wakes the chip: an edge would wait for the next timer
+ * wake, and reports would arrive late and in bursts. A level interrupt fires
+ * for as long as the line is low, so the ISR turns it off and every wait turns
+ * it back on (bno08x_hal_arm_hint()) before blocking.
+ */
+static void hint_irq(bool on)
+{
+    s_hal.hint_irq_on = on;
+    if (on) {
+        gpio_intr_enable(s_hal.cfg.pin_hintn);
+    } else {
+        gpio_intr_disable(s_hal.cfg.pin_hintn);
+    }
+}
+
+void bno08x_hal_arm_hint(void)
+{
+    if (s_hal.hint_irq_on && !s_hal.parked) {
+        gpio_intr_enable(s_hal.cfg.pin_hintn);
+    }
+}
+
 static void IRAM_ATTR hintn_isr(void *arg)
 {
     (void)arg;
+    gpio_intr_disable(s_hal.cfg.pin_hintn); /* level-triggered: until re-armed */
     s_hal.hint_time_us = (uint32_t)esp_timer_get_time();
     s_hal.awaiting_first_hint = false;
 
@@ -104,6 +131,7 @@ static bool wait_hint_asserted(TickType_t timeout)
         if (elapsed >= timeout) {
             return false;
         }
+        bno08x_hal_arm_hint();
         xSemaphoreTake(s_hal.hint_sem, timeout - elapsed);
     }
     return true;
@@ -216,20 +244,20 @@ static int hal_open(sh2_Hal_t *self)
          * holding H_INTN low; the level, not the edge, is what reads go by. */
         s_hal.awaiting_first_hint = false;
         xSemaphoreTake(s_hal.hint_sem, 0);
-        gpio_intr_enable(s_hal.cfg.pin_hintn);
+        hint_irq(true);
         return SH2_OK;
     }
 
-    gpio_intr_disable(s_hal.cfg.pin_hintn);
+    hint_irq(false);
     if (s_hal.cfg.pin_rst != GPIO_NUM_NC) {
         s_hal.awaiting_first_hint = true;
         gpio_set_level(s_hal.cfg.pin_rst, 0);
         vTaskDelay(pdMS_TO_TICKS(RESET_PULSE_MS) + 1);
         xSemaphoreTake(s_hal.hint_sem, 0);
-        gpio_intr_enable(s_hal.cfg.pin_hintn);
+        hint_irq(true); /* H_INTN is high in reset: no interrupt until boot */
         gpio_set_level(s_hal.cfg.pin_rst, 1);
     } else {
-        gpio_intr_enable(s_hal.cfg.pin_hintn);
+        hint_irq(true);
         int rc = soft_reset();
         if (rc != SH2_OK) {
             ESP_LOGE(TAG, "Hub did not accept a soft reset (no RST pin configured)");
@@ -258,7 +286,7 @@ static void hal_close(sh2_Hal_t *self)
     if (s_hal.parked) {
         return;
     }
-    gpio_intr_disable(s_hal.cfg.pin_hintn);
+    hint_irq(false);
     if (s_hal.cfg.pin_rst != GPIO_NUM_NC) {
         gpio_set_level(s_hal.cfg.pin_rst, 0);
     }
@@ -457,13 +485,24 @@ esp_err_t bno08x_hal_init(const bno08x_config_t *config)
         .pin_bit_mask = 1ULL << cfg->pin_hintn,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
-        .intr_type = GPIO_INTR_NEGEDGE,
+        .intr_type = GPIO_INTR_LOW_LEVEL, /* see hint_irq() */
     };
     err = gpio_config(&in);
     if (err != ESP_OK) {
         goto fail;
     }
     gpio_intr_disable(cfg->pin_hintn);
+    s_hal.hint_irq_on = false;
+
+    /* Let a report wake the chip from (automatic) light sleep. Light sleep
+     * only: deep sleep wakes on H_INTN through EXT0/EXT1, set up by the app. */
+    err = gpio_wakeup_enable(cfg->pin_hintn, GPIO_INTR_LOW_LEVEL);
+    if (err == ESP_OK) {
+        err = esp_sleep_enable_gpio_wakeup();
+    }
+    if (err != ESP_OK) {
+        goto fail;
+    }
 
     err = gpio_install_isr_service(0);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) { /* already installed is fine */
@@ -537,7 +576,8 @@ void bno08x_hal_deinit(void)
         s_hal.bus_initialized_here = false;
     }
     if (s_hal.isr_added) {
-        gpio_intr_disable(s_hal.cfg.pin_hintn);
+        hint_irq(false);
+        gpio_wakeup_disable(s_hal.cfg.pin_hintn);
         gpio_isr_handler_remove(s_hal.cfg.pin_hintn);
         s_hal.isr_added = false;
     }
@@ -579,7 +619,8 @@ esp_err_t bno08x_hal_park_for_deep_sleep(void)
 {
     const bno08x_config_t *cfg = &s_hal.cfg;
     s_hal.parked = true;
-    gpio_intr_disable(cfg->pin_hintn);
+    hint_irq(false);
+    gpio_wakeup_disable(cfg->pin_hintn);
 
     /* CS, RST and WAKE are already plain GPIO outputs; make sure they are
      * high (deselected, out of reset, PS0 strap high) and freeze them. */
