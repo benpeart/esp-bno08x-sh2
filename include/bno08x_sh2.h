@@ -251,7 +251,10 @@ typedef struct {
      * state, so if the device is moving when sleep starts, the next change
      * is "stable", not motion. If the first report says the device is still
      * moving, sleep is refused with ESP_ERR_INVALID_STATE. If no report
-     * arrives in time, sleep goes ahead. 0 skips the wait.
+     * arrives in time, sleep goes ahead, and a first report that comes later
+     * wakes the host at once. On a BNO085 lying still it comes 0.5 to over
+     * 2.5 s after the detector is enabled, so allow several seconds (e.g.
+     * 5000); the wait ends as soon as it arrives. 0 skips the wait.
      */
     uint32_t stable_wait_ms;
 

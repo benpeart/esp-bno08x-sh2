@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fix: with the stability detector as the wake sensor, the hub woke the host
+  again at once. The detector also reports at its interval while nothing
+  changes, and every report pulls H_INTN low. `bno08x_sleep_until_motion()`
+  now has it report changes only.
+
 ## 0.2.0 (2026-12-09)
 
 - `bno08x_config_t.resume`: after an ESP deep sleep, `bno08x_init()` takes

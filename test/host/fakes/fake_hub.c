@@ -92,6 +92,10 @@ static struct {
     uint16_t stability_on_enable_flags;
     uint32_t stability_on_enable_after_us;
     bool stability_after_sleep;
+    /* A real BNO085's stability detector reports at its interval even when
+     * nothing changes, unless change sensitivity is enabled; each report
+     * pulls H_INTN low. Next such report, or NONE. */
+    uint64_t detector_next_us;
     uint16_t stability_after_sleep_flags;
     uint32_t stability_after_sleep_after_us;
 } h;
@@ -189,6 +193,7 @@ static void forget_everything(void)
     h.pub.cal_config = FAKE_HUB_DEFAULT_CAL_CONFIG;
     h.pub.dcd_autosave = true;
     h.pub.asleep = false;
+    h.detector_next_us = NONE;
     h.booted = false;
     h.boot_us = NONE;
     h.queued = 0;
@@ -323,6 +328,10 @@ static void handle_control(const uint8_t *p, size_t n)
         f->batch_us = get32(p + 9);
         f->sensor_specific = get32(p + 13);
         send_feature(sensor);
+        if (sensor == SH2_STABILITY_DETECTOR) {
+            const bool periodic = f->interval_us != 0 && !(f->flags & FAKE_FEAT_CHANGE_SENSITIVITY_ENABLED);
+            h.detector_next_us = periodic ? now() + f->interval_us : NONE;
+        }
         if (sensor == SH2_STABILITY_DETECTOR && f->interval_us != 0 && h.stability_on_enable) {
             h.stability_on_enable = false;
             fake_hub_queue_stability(h.stability_on_enable_flags, h.stability_on_enable_after_us);
@@ -563,6 +572,9 @@ uint64_t fake_hub_next_event_us(void)
             next = h.scheduled[i].due_us;
         }
     }
+    if (h.detector_next_us < next) {
+        next = h.detector_next_us;
+    }
     return next;
 }
 
@@ -573,6 +585,10 @@ void fake_hub_run_events(uint64_t now_us)
     }
     if (h.boot_us <= now_us) {
         finish_boot();
+    }
+    while (h.detector_next_us <= now_us) {
+        fake_hub_queue_stability(0, 0); /* "no change" */
+        h.detector_next_us += h.pub.features[SH2_STABILITY_DETECTOR].interval_us;
     }
     for (int i = 0; i < h.num_scheduled;) {
         if (h.scheduled[i].due_us <= now_us) {
@@ -600,6 +616,7 @@ void fake_hub_reset_model(void)
     h.hint = 1;
     h.boot_us = NONE;
     h.hint_us = NONE;
+    h.detector_next_us = NONE;
 }
 
 void fake_hub_attach(int pin_cs, int pin_hintn, int pin_rst, int pin_wake)

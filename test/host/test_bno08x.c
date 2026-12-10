@@ -766,9 +766,14 @@ static void test_sleep_until_motion(void)
     CHECK_EQ(hub->sleep_commands, 1);
     CHECK_EQ(hub->features[SH2_GAME_ROTATION_VECTOR].interval_us, 0);
     CHECK_EQ(hub->features[SH2_LINEAR_ACCELERATION].interval_us, 0);
-    CHECK_EQ(hub->features[SH2_STABILITY_DETECTOR].flags, FAKE_FEAT_WAKE | FAKE_FEAT_ALWAYS_ON);
+    CHECK_EQ(hub->features[SH2_STABILITY_DETECTOR].flags,
+             FAKE_FEAT_WAKE | FAKE_FEAT_ALWAYS_ON | FAKE_FEAT_CHANGE_SENSITIVITY_ENABLED);
+    CHECK_EQ(hub->features[SH2_STABILITY_DETECTOR].change_sensitivity, 0);
     CHECK_EQ(hub->features[SH2_STABILITY_DETECTOR].interval_us, 100000);
     CHECK_EQ(fake_gpio_level(PIN_HINTN), 1); /* drained: only the next motion will pull it low */
+    /* Reporting only changes: no "no change" reports to wake the host while still. */
+    fake_advance_ms(1000);
+    CHECK_EQ(fake_gpio_level(PIN_HINTN), 1);
 
     CHECK_ERR(bno08x_wake(), ESP_OK);
     CHECK(!hub->asleep);
@@ -923,7 +928,8 @@ static void test_resume_after_deep_sleep(void)
     CHECK(fake_log_contains("(resumed without reset)"));
 
     /* The hub kept its settings, including the wake sensor. */
-    CHECK_EQ(fake_hub()->features[SH2_STABILITY_DETECTOR].flags, FAKE_FEAT_WAKE | FAKE_FEAT_ALWAYS_ON);
+    CHECK_EQ(fake_hub()->features[SH2_STABILITY_DETECTOR].flags,
+             FAKE_FEAT_WAKE | FAKE_FEAT_ALWAYS_ON | FAKE_FEAT_CHANGE_SENSITIVITY_ENABLED);
 
     /* The queued motion report is delivered, and the session works. */
     settle();

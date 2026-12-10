@@ -160,7 +160,11 @@ With the stability detector, set `stable_wait_ms` so the function first waits
 for the detector's initial report. The detector wakes the host when its state
 next changes, so going to sleep while the device is still moving would mean
 the next change is "became stable", not motion. In that case the function
-returns `ESP_ERR_INVALID_STATE` and leaves the hub awake.
+returns `ESP_ERR_INVALID_STATE` and leaves the hub awake. The first report
+can take a while (0.5 to over 2.5 s on a BNO085 lying still), and one that
+arrives after the host has gone to sleep wakes it at once, so allow several
+seconds; the wait ends as soon as the report arrives. While it is the wake
+sensor, the detector reports changes only.
 
 It also returns `ESP_ERR_INVALID_STATE` if the wake sensor fires while the
 hub is going to sleep, because that event has already been consumed and

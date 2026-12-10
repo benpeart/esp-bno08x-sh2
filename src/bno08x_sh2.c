@@ -557,7 +557,13 @@ esp_err_t bno08x_sleep_until_motion(const bno08x_wake_config_t *wake)
 
     /* The SH-2 manual: a wake-up sensor is only useful if it is also
      * always-on, i.e. keeps running while the hub sleeps. */
+    /* The stability detector also reports at its interval while nothing
+     * changes, and every report pulls H_INTN low: the host would wake again
+     * at once. Report only changes (any change: sensitivity 0). */
+    const bool on_change = (wake->sensor == SH2_STABILITY_DETECTOR);
     const sh2_SensorConfig_t config = {
+        .changeSensitivityEnabled = on_change,
+        .changeSensitivity = 0,
         .wakeupEnabled = true,
         .alwaysOnEnabled = true,
         .reportInterval_us = wake->interval_us,
