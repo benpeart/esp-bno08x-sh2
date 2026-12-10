@@ -1,4 +1,4 @@
-version: "0.2.0"
+version: "0.2.1"
 description: "SPI driver for BNO080/BNO085/BNO086 IMUs, built on CEVA's official SH-2 library"
 url: "https://github.com/benpeart/esp-bno08x-sh2"
 repository: "https://github.com/benpeart/esp-bno08x-sh2.git"

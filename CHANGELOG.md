@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (2026-12-09)
 
 - Fix: with the stability detector as the wake sensor, the hub woke the host
   again at once. The detector also reports at its interval while nothing
